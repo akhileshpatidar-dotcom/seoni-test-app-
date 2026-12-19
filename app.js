@@ -131,11 +131,15 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
         // full view chun sakta hai. Isse Division/Circle open hote hi anjaane me
         // heavy multi-DC monthly sync shuru nahi hoti.
         let omvigReportMode = "DAILY"; // "DAILY" | "MONTHLY"
+        // UPDATE 188 (2026-12-04, USER REQUEST): Consumer Profile button - opens the MP electricity dept's own
+        // consumer self-portal (mpezmdm.in) for the searched IVRS. Token tested same across different IVRS (shared,
+        // not per-consumer); if the dept ever rotates it, update SC_MDM_TOKEN_ here only.
+        const SC_MDM_TOKEN_ = "a2b6c0d6e1f1";
         const vehicleReadingStorageKey = "seoni_vehicle_reading_state_v1";
         const vehicleReadingListStorageKey = "seoni_vehicle_reading_list_v1";
         const vehicleReadingCsvUrl = "https://docs.google.com/spreadsheets/d/1osWQoSwAPk6XbkkdlaNNswHXAp8AJMX-k2PmxG_opU8/export?format=csv&gid=1288084519";
         const vehicleReadingSubmitScriptUrl = "https://script.google.com/macros/s/AKfycbyqG_i3xzySgBJETTnmEo5WhZV_51eaXex_0-vIWhmCqdWNF0Y2Uar6wZPdgjDPBVmi/exec";
-        const vehicleReadingVehicles = ["407- MP22ZB6089", "BOLERO- MP22ZC1591", "407- MP22ZL8832", "CAMPER- MP22G4342"];
+        const vehicleReadingVehicles = ["407- MP22ZB6089", "BOLERO- MP22ZL3256", "407- MP22ZL8832", "CAMPER- MP22G4342"];
         const revenueCollectionSubmitScriptUrl = "https://script.google.com/macros/s/AKfycbzaimPwzUYELgmujpaBbfByy0BcjOERA8e0mslNdbH5uUw2L6L24785obmdcpcDOc53Ww/exec";
         const revenueOfflineQueueStorageKey = "seoni-revenue-offline-submit-queue-v1";
         // Meeter Cheking (2026-09-10 addition) - abhi sirf SEONI (T) DC ke liye live hai.
@@ -2818,6 +2822,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
         }
 
         function getRevenueCategoryTargetDcs() {
+            if (typeof scPendMulti_ === "function" && scPendMulti_()) return scPendScopeDcs_(); // UPDATE 187: Pending DO List (Division/Circle, DC not chosen)
             if (activeViewLevel === "DC") return [activeDC].filter(Boolean);
             if (activeViewLevel === "DIVISION") return scRevVisDivDcs_(activeDiv);
             return scRevVisAllDcs_();
@@ -6259,10 +6264,10 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             const div = sv.level === "CIRCLE" ? (sv.pickDiv || "") : (sv.div || "");
             let html = "";
             if (sv.level === "CIRCLE") {
-                html += `<select onchange="scPendRptPickDivision_(this.value)" style="${st}"><option value="">Select Division</option>${Object.keys(divisionConfigs).map((dv) => `<option value="${escapeHtml(dv)}" ${sv.pickDiv === dv ? "selected" : ""}>${escapeHtml(dv)}</option>`).join("")}</select>`;
+                html += `<select onchange="scPendRptPickDivision_(this.value)" style="${st}"><option value="">All Divisions</option>${Object.keys(divisionConfigs).map((dv) => `<option value="${escapeHtml(dv)}" ${sv.pickDiv === dv ? "selected" : ""}>${escapeHtml(dv)}</option>`).join("")}</select>`;
             }
-            const dcs = div ? scRevVisDivDcs_(div) : [];
-            html += `<select onchange="scPendRptPickDc_(this.value)" style="${st}"><option value="">Select DC</option>${dcs.map((d) => `<option value="${escapeHtml(d)}" ${activeDC && normalizeDcName(activeDC) === normalizeDcName(d) ? "selected" : ""}>${escapeHtml(normalizeDcName(d))}</option>`).join("")}</select>`;
+            const dcs = div ? scRevVisDivDcs_(div) : (sv.level === "CIRCLE" ? Object.keys(divisionConfigs).reduce((all, dv) => all.concat(scRevVisDivDcs_(dv)), []) : []);
+            html += `<select onchange="scPendRptPickDc_(this.value)" style="${st}"><option value="">All DC</option>${dcs.map((d) => `<option value="${escapeHtml(d)}" ${activeDC && normalizeDcName(activeDC) === normalizeDcName(d) ? "selected" : ""}>${escapeHtml(normalizeDcName(d))}</option>`).join("")}</select>`;
             box.innerHTML = html;
         }
         function scPendRptPickDivision_(v) {
@@ -6275,6 +6280,26 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             if (!scPendFromRpt_) return;
             activeDC = v || "";
             initRevenuePendingList();
+        }
+        // UPDATE 187 (2026-12-02, USER REQUEST): Freeze report se Pending DO List Division/Circle level par DC chune bina hi khule - Division = us Division ke sabhi DC,
+        // Circle = sabhi DC (ya chuna hua Division). Filter (Division / DC) lagane par wahi hissa. DC chunne par pehle jaisa single-DC list.
+        function scPendMulti_() { return !!(scPendFromRpt_ && scPendFromRpt_.level !== "DC" && !activeDC); }
+        function scPendScopeDcs_() {
+            const sv = scPendFromRpt_;
+            if (!sv) return activeDC ? [activeDC] : [];
+            if (activeDC) return [activeDC];
+            if (sv.level === "DIVISION") return scRevVisDivDcs_(sv.div);
+            if (sv.level === "CIRCLE") {
+                if (sv.pickDiv) return scRevVisDivDcs_(sv.pickDiv);
+                return Object.keys(divisionConfigs).reduce((all, dv) => all.concat(scRevVisDivDcs_(dv)), []);
+            }
+            return [];
+        }
+        function scPendScopeLabel_() {
+            const sv = scPendFromRpt_;
+            if (!sv) return activeDC || "";
+            const div = sv.level === "CIRCLE" ? (sv.pickDiv || "") : (sv.div || "");
+            return div ? `${div} - ALL DC` : "CIRCLE - ALL DC";
         }
         function scFzCatToggle_(ev) {
             if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -10535,7 +10560,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             if (info) { const b = info.querySelector("#custom-info-ok"); if (b) b.click(); else info.remove(); return true; }
             const pwd = document.getElementById("pwd-modal");
             if (scIsShown_(pwd)) { try { closePwdModal(); } catch (_) { pwd.style.display = "none"; } return true; }
-            for (const id of ["gps-camera-status-modal", "gps-camera-modal", "vr-saved-maps-modal", "vr-reference-info-modal"]) {
+            for (const id of ["gps-camera-status-modal", "gps-camera-modal", "vr-saved-maps-modal", "vr-reference-info-modal", "vr-download-history-modal"]) {
                 const m = document.getElementById(id);
                 if (scIsShown_(m)) { m.style.display = "none"; return true; }
             }
@@ -20835,6 +20860,9 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                         <span style="flex:1; text-align:center; font-size:0.82rem; font-weight:950; color:#dc2626;">${escapeHtml(record.ivrsNo || searchedIvrs)}</span>
                         <button type="button" onclick="openCurrentRevenueBill()" style="min-width:68px; height:30px; border:none; border-radius:9px; background:#2563eb; color:#fff; font-size:0.57rem; font-weight:950;">VIEW BILL</button>
                     </div>
+                    <div style="margin-top:6px;">
+                        <button type="button" onclick="openCurrentRevenueConsumerProfile()" style="width:100%; height:36px; border:2px dashed #fed7aa; border-radius:10px; background:#ea580c; color:#fff; font-size:0.66rem; font-weight:950; letter-spacing:0.02em; box-shadow:0 3px 8px rgba(234,88,12,0.35); display:flex; align-items:center; justify-content:center; gap:6px;">👤 CONSUMER PROFILE (Tap to Open) <span style="font-size:0.9rem;">&#8599;</span></button>
+                    </div>
                     <div style="background:#ffffff; border:1px solid #dbeafe; border-radius:13px; padding:7px 10px; box-shadow:0 5px 12px rgba(37,99,235,0.06);">
                         <div style="font-size:0.82rem; line-height:1.15; font-weight:950; color:#0f172a; text-align:center;">${escapeHtml(record.consumerName || "-")}</div>
                         <div style="margin-top:2px; font-size:0.67rem; font-weight:850; color:#475569; text-align:center;">S/o ${escapeHtml(record.fatherName || "-")}</div>
@@ -21243,12 +21271,24 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             }
         }
 
+        // UPDATE 200 (2026-12-19, USER REQUEST): IVRS search ke "VIEW BILL" button ka link bhi
+        // DC dashboard wale naye PRISM bill-download portal link se match karne ke liye badal diya
+        // gaya hai (purana billing.mpez.co.in hata diya).
         function openCurrentRevenueBill() {
             const ivrsNo = normalizeRevenueIvrs(currentRevenueRecord?.ivrsNo || "");
             if (!ivrsNo) return showToast("IVRS No is not available", false);
             copyRevenueText(ivrsNo).catch(() => {});
             showToast(`IVRS ${ivrsNo} copied. Please paste it on the billing page.`, true);
-            window.open("https://billing.mpez.co.in", "_blank", "noopener");
+            window.open("https://prism.mpez.co.in/billdown/dashboard.php", "_blank", "noopener");
+        }
+
+        // UPDATE 188 (2026-12-04, USER REQUEST): opens the consumer's profile on the MP electricity dept's own
+        // self-portal (mpezmdm.in) - the portal's own Report Type dropdown there gives Notification, Consumption
+        // Analysis, Billing Details, Live 15 min Data etc. for the same IVRS, so only one link is needed here.
+        function openCurrentRevenueConsumerProfile() {
+            const ivrsNo = normalizeRevenueIvrs(currentRevenueRecord?.ivrsNo || "");
+            if (!ivrsNo) return showToast("IVRS No is not available", false);
+            window.open(`https://mpezmdm.in/ConsumerPortal/Consumption?IVRS=${encodeURIComponent(ivrsNo)}&Token=${SC_MDM_TOKEN_}`, "_blank", "noopener");
         }
 
         function getCurrentRevenueDirectMessageData() {
@@ -23621,13 +23661,15 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
         async function initRevenuePendingList() {
             // USER REQUEST (2026-09-24): Pending DO List card ke upar "DC NAME - ..."
             const dcNameBox_ = document.getElementById("revenue-pending-dc-name");
-            if (dcNameBox_) dcNameBox_.textContent = activeDC ? `DC NAME - ${activeDC}` : "";
+            if (dcNameBox_) dcNameBox_.textContent = activeDC ? `DC NAME - ${activeDC}` : (scPendMulti_() ? scPendScopeLabel_() : "");
             const statusBox = document.getElementById("revenue-pending-status");
             const listBox = document.getElementById("revenue-pending-list-box");
             const hqSelect = document.getElementById("revenue-pending-hq");
             const refreshToken = ++revenuePendingPaidRefreshToken;
             scPendRptBuildFilters_(); // UPDATE 181: Freeze report se aane par Division/DC filter
-            if (scPendFromRpt_ && !activeDC) {
+            const scMulti_ = scPendMulti_();
+            const scDcs_ = scMulti_ ? Array.from(new Set(scPendScopeDcs_())) : [activeDC];
+            if (scPendFromRpt_ && !activeDC && !(scMulti_ && scDcs_.length)) {
                 revenuePendingBaseRows = [];
                 if (listBox) listBox.innerHTML = "";
                 if (statusBox) { statusBox.style.display = "block"; statusBox.innerHTML = scPendFromRpt_.level === "CIRCLE" && !scPendFromRpt_.pickDiv ? "Please select Division and DC to view the Pending DO List." : "Please select a DC to view the Pending DO List."; }
@@ -23659,8 +23701,8 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                 // Paid-by-Staff rows, local all-time cache, aur duplicate raw
                 // master rows ko yahan jaan-boojhkar use nahi karte.
                 const [_, paidSet] = await Promise.all([
-                    ensureRevenueCategoryMasterDataLoadedStrict_([activeDC]),
-                    getRevenuePendingCashListPaidIvrsSet_()
+                    ensureRevenueCategoryMasterDataLoadedStrict_(scDcs_),
+                    getRevenuePendingCashListPaidIvrsSet_(scDcs_)
                 ]);
                 // BUG FIX (2026-09-24, USER-REPORTED "15 sec ki jagah 1 min+ aur GANESHGANJ
                 // master load error"): Line TD sync (80s+ lag sakta hai) ko upar Promise.all
@@ -23668,7 +23710,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                 // requests timeout ho jaate the. Ab TD sync sirf BACKGROUND me chalta hai
                 // (list pehle jaisi turant khulti hai, local TD data se); sync poora hone par
                 // agar user abhi bhi isi screen par hai to list chup-chaap dobara render hoti hai.
-                syncRevenueTdEntriesFromSheet(3, false, activeDC).then(() => {
+                syncRevenueTdEntriesFromSheet(3, false, scMulti_ ? null : activeDC).then(() => {
                     if (refreshToken === revenuePendingPaidRefreshToken && document.getElementById("revenue-pending-list-view")?.classList.contains("active")) scheduleRevenuePendingRender(0);
                 }).catch(() => {});
                 if (refreshToken !== revenuePendingPaidRefreshToken) { if (pendingListProgress) pendingListProgress.stop(); return; }
@@ -23683,7 +23725,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                 // Same DC+IVRS canonical master list jo HQ/Village report use
                 // karti hai. Isse Total = Paid + Pending invariant dono reports
                 // me same consumer universe par chalega.
-                const loadedRows = getRevenueMasterRowsForDc(activeDC);
+                const loadedRows = scMulti_ ? scDcs_.reduce((all, dc) => all.concat(getRevenueMasterRowsForDc(dc)), []) : getRevenueMasterRowsForDc(activeDC);
                 revenuePendingDiag.masterRows = loadedRows.length;
                 const assignedHq = revenueMessageSelectionMode ? String(revenueMessageSession?.staff?.hq_name || "").trim() : "";
                 revenuePendingBaseRows = loadedRows.filter((row) => (
@@ -23816,9 +23858,10 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
         // Jama karne wala consumer pehle ki tarah list se hat hi jaata hai (TD ho chuka ho tab bhi).
         function getRevenuePendingTdMap_() {
             const dcKey = normalizeLookupValue(activeDC || "");
+            const scTdScope_ = scPendMulti_() ? new Set(scPendScopeDcs_().map((d) => normalizeLookupValue(d))) : null; // UPDATE 187
             const map = new Map();
             (getRevenueTdEntriesLocal() || []).forEach((entry) => {
-                if (normalizeLookupValue(entry.dcName || "") !== dcKey) return;
+                if (scTdScope_ ? !scTdScope_.has(normalizeLookupValue(entry.dcName || "")) : normalizeLookupValue(entry.dcName || "") !== dcKey) return;
                 const ivrs = normalizeRevenueIvrs(entry.ivrsNo);
                 if (!ivrs) return;
                 const sortKey = `${revenueUploadDateKey_(entry.tdDate || "")} ${String(formatRevenuePaidTime(entry.tdTime || "") || "").padStart(5, "0")}`;
@@ -23903,6 +23946,8 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                 out.push({ ...row, _paidAmt: b.paid, _balance: b.balance, _part: b.part });
             });
             return out.sort((a, b) => {
+                const dcCompare_ = String(a.dcName || "").localeCompare(String(b.dcName || ""), "en", { sensitivity: "base" }); // UPDATE 187: Division/Circle list DC-wise
+                if (dcCompare_ !== 0) return dcCompare_;
                 const nameCompare = String(a.consumerName || "").trim().localeCompare(String(b.consumerName || "").trim(), "en", { sensitivity: "base", numeric: true });
                 if (nameCompare !== 0) return nameCompare;
                 return normalizeRevenueIvrs(a.ivrsNo).localeCompare(normalizeRevenueIvrs(b.ivrsNo), "en", { numeric: true });
@@ -23951,7 +23996,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             // poora hai lekin fir bhi Pending zyada hai to IVRS format/matching me
             // dikkat hai.
             const diagLine = `<div style="font-size:0.66rem; color:#64748b; margin-top:4px;">Diagnostic - Canonical Master: ${revenuePendingDiag.masterRows} | Cash List Paid (current month): ${revenuePendingDiag.uploadedFetched} | Paid-by-Staff: not used</div>`;
-            statusBox.innerHTML = `${incompleteWarning}Pending Consumer: <strong>${rows.length}</strong>${rows.some((r) => r._part) ? ` (incl. ${rows.filter((r) => r._part).length} part-paid, balance amount pending)` : ""} | HQ: ${escapeHtml(hqValue || "ALL")} | Village: ${escapeHtml(villageValue || "ALL")} | Category: ${escapeHtml(categoryValue || "ALL")} | Net Bill Slab: ${escapeHtml(slabValue || "ALL")} | Type: ${escapeHtml(govtLabel)} | TD Filter: ${escapeHtml(tdLabel_)} | IVRS: ${escapeHtml(ivrsSearch || "ALL")}<div style="font-size:0.72rem; font-weight:950; color:#dc2626; margin-top:4px;">Line TD done (in this list): ${tdDoneCount_} | Pending (No Action): ${rows.length - tdDoneCount_}</div>${diagLine}`;
+            statusBox.innerHTML = `${incompleteWarning}${scPendMulti_() ? `Scope: <strong>${escapeHtml(scPendScopeLabel_())}</strong> | ` : ""}Pending Consumer: <strong>${rows.length}</strong>${rows.some((r) => r._part) ? ` (incl. ${rows.filter((r) => r._part).length} part-paid, balance amount pending)` : ""} | HQ: ${escapeHtml(hqValue || "ALL")} | Village: ${escapeHtml(villageValue || "ALL")} | Category: ${escapeHtml(categoryValue || "ALL")} | Net Bill Slab: ${escapeHtml(slabValue || "ALL")} | Type: ${escapeHtml(govtLabel)} | TD Filter: ${escapeHtml(tdLabel_)} | IVRS: ${escapeHtml(ivrsSearch || "ALL")}<div style="font-size:0.72rem; font-weight:950; color:#dc2626; margin-top:4px;">Line TD done (in this list): ${tdDoneCount_} | Pending (No Action): ${rows.length - tdDoneCount_}</div>${diagLine}`;
             listBox.innerHTML = rows.length ? `
                 <div style="display:flex; gap:10px; width:100%; margin:0 auto;">
                     <button id="revenue-pending-pdf-btn" onclick="downloadRevenuePendingList('PDF')" style="flex:1; height:44px; border:none; border-radius:14px; background:#ef4444; color:#ffffff; font-size:0.78rem; font-weight:950;">PDF</button>
@@ -23965,13 +24010,16 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
         }
 
         function getRevenuePendingExportHeaders() {
-            return ["S.NO", "IVRS NO", "CONSUMER NAME", "FATHER NAME", revenueVillageLabelUpper(), revenueHqLabelUpper(), "TARRIF CATEGORY", "GOVT/NON GOVT", "MOBILE NO", "ARREARS", "NET BILL", "PAID (CASH LIST)", "BALANCE AMOUNT", "TD DATE / TIME"];
+            const scH_ = ["S.NO", "IVRS NO", "CONSUMER NAME", "FATHER NAME", revenueVillageLabelUpper(), revenueHqLabelUpper(), "TARRIF CATEGORY", "GOVT/NON GOVT", "MOBILE NO", "ARREARS", "NET BILL", "PAID (CASH LIST)", "BALANCE AMOUNT", "TD DATE / TIME"];
+            if (scPendMulti_()) scH_.splice(1, 0, "DC NAME"); // UPDATE 187
+            return scH_;
         }
 
         function getRevenuePendingExportRows(rows) {
             const tdMap_ = getRevenuePendingTdMap_();
+            const scMultiX_ = scPendMulti_(); // UPDATE 187
             return (rows || []).map((row, index) => [
-                index + 1, row.ivrsNo || "",
+                index + 1, ...(scMultiX_ ? [normalizeDcName(row.dcName || "")] : []), row.ivrsNo || "",
                 row.consumerName || "",
                 row.fatherName || "",
                 row.village || "",
@@ -23994,7 +24042,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             const slabValue = document.getElementById("revenue-pending-arrears-slab")?.value || "ALL-NET-BILL";
             const govtValue = document.getElementById("revenue-pending-govt")?.value || "ALL-TYPE";
             const tdValue = document.getElementById("revenue-pending-td")?.value || "";
-            return `pending-list-${activeDC || "DC"}-${hqValue}-${villageValue}-${categoryValue}-${slabValue}-${govtValue}${tdValue ? "-" + tdValue : ""}`.replace(/[\\/:*?"<>|]+/g, "_");
+            return `pending-list-${scPendMulti_() ? scPendScopeLabel_() : (activeDC || "DC")}-${hqValue}-${villageValue}-${categoryValue}-${slabValue}-${govtValue}${tdValue ? "-" + tdValue : ""}`.replace(/[\\/:*?"<>|]+/g, "_");
         }
 
         function setRevenuePendingDownloadState(isLoading, message = "", ok = true) {
@@ -24008,7 +24056,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             if (!rows.length) return showToast("No data in the pending list", false);
             const headers = getRevenuePendingExportHeaders();
             const exportRows = getRevenuePendingExportRows(rows);
-            const title = `Pending DO List - ${activeDC || ""}`;
+            const title = `Pending DO List - ${scPendMulti_() ? scPendScopeLabel_() : (activeDC || "")}`;
 
             setRevenuePendingDownloadState(true, "Download in progress... please wait", true);
             setTimeout(() => {
@@ -24036,7 +24084,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                             theme: "grid",
                             headStyles: { fillColor: [251, 146, 60], textColor: 255, halign: "center" },
                             styles: { fontSize: 7, cellPadding: 1.6, halign: "center" },
-                            columnStyles: {
+                            columnStyles: scPendMulti_() ? { 1: { halign: "left" }, 2: { halign: "left" }, 3: { halign: "left" }, 4: { halign: "left" }, 5: { halign: "left" } } : {
                                 1: { halign: "left" },
                                 2: { halign: "left" },
                                 3: { halign: "left" },
@@ -24078,10 +24126,11 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
         // period is the current calendar month, matching the default current-
         // month HQ/Village Paid-Unpaid report. Only Cash List reconciliation is
         // authoritative here; Paid-by-Staff and local all-time cache are excluded.
-        async function getRevenuePendingCashListPaidIvrsSet_() {
+        async function getRevenuePendingCashListPaidIvrsSet_(scopeDcs_) {
             const paidSet = new Set();
             const paidAmtMap_ = new Map(); // UPDATE 135
             const dcName = normalizeDcName(activeDC || "");
+            const scDcSet_ = new Set((Array.isArray(scopeDcs_) && scopeDcs_.length ? scopeDcs_ : [activeDC]).map((d) => normalizeDcName(d || ""))); // UPDATE 187: Division/Circle = kai DC
             const currentMonth = getTodayIsoDate().slice(0, 7);
             const reconciliation = await ensureRevenueCategoryReconciliationLoaded("MONTHLY", currentMonth);
             if (!reconciliation?.supported) {
@@ -24094,7 +24143,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                 const ivrsNo = key.slice(separator + 1);
                 // Partial ho ya full: HQ/Village monthly report ki tarah ek
                 // valid positive Cash List payment consumer ko PAID banati hai.
-                if (rowDc === dcName && ivrsNo) {
+                if (scDcSet_.has(rowDc) && ivrsNo) {
                     const cAmt_ = scCountableReconAmount_(rowDc, ivrsNo, info); // PAID DATE RULE
                     if (cAmt_ > 0) { paidSet.add(ivrsNo); paidAmtMap_.set(ivrsNo, cAmt_); }
                 }
@@ -30362,10 +30411,17 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                 { key: "rabbit_09", label: "Rabbit (0.9 PF)", cc: 3.00 }
             ],
             "11kv": [
-                { key: "weasel_08", label: "Weasel (0.8 PF)", cc: 1020 },
-                { key: "rabbit_08", label: "Rabbit (0.8 PF)", cc: 1576 },
-                { key: "raccoon_08", label: "Raccoon (0.8 PF)", cc: 2380 },
-                { key: "dog_08", label: "Dog (0.8 PF)", cc: 3150 }
+                // UPDATE 190 (2026-12-12, USER REQUEST): 0.8 PF values corrected to match the
+                // official MPPKVVCL AE/JE Training Manual Vol-2 (page 46) "Regulation Constant"
+                // table; 0.9 PF options added from the same table's 0.9 PF column.
+                { key: "weasel_08", label: "Weasel (0.8 PF)", cc: 1084 },
+                { key: "rabbit_08", label: "Rabbit (0.8 PF)", cc: 1578 },
+                { key: "raccoon_08", label: "Raccoon (0.8 PF)", cc: 2088 },
+                { key: "dog_08", label: "Dog (0.8 PF)", cc: 2414 },
+                { key: "weasel_09", label: "Weasel (0.9 PF)", cc: 1051 },
+                { key: "rabbit_09", label: "Rabbit (0.9 PF)", cc: 1560 },
+                { key: "raccoon_09", label: "Raccoon (0.9 PF)", cc: 2156 },
+                { key: "dog_09", label: "Dog (0.9 PF)", cc: 2550 }
             ],
             "33kv": [
                 { key: "raccoon_09", label: "Raccoon (0.9 PF)", cc: 19121 },
@@ -30382,6 +30438,13 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             lineStatus: "EXISTING",
             headerDescription: "",
             lineType: "33kv",
+            // UPDATE 193 (2026-12-12, USER REQUEST): 11kV line par HT consumer
+            // (direct, DF=1.0) aur LT consumer (DTR ke through, DF=Urban/Rural)
+            // dono tarah ke connection hote hain, isliye 11kV ke liye alag se
+            // "Connection Type" poochte hain (33kV hamesha HT, LT hamesha LT -
+            // in dono ke liye yeh field use nahi hota, vrComputeCalc() seedhe
+            // lineType se tay karta hai).
+            connectionType: null,
             conductorType: "dog_09",
             dfType: "urban",
             nodes: [],
@@ -30444,14 +30507,37 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             if (!canvas) return;
             const ctx = canvas.getContext("2d");
 
-            const cols = 7;
+            // UPDATE 196 (2026-12-16, USER REQUEST): pehle yeh hamesha 7 columns
+            // ke liye jagah reserve karta tha chahe nodes kitne bhi ho (3 ho ya
+            // 8) - isliye kam nodes hone par boxes chhote rehte the aur baaki
+            // canvas khaali/left-corner jaisa dikhta tha. Ab columns node-count
+            // ke hisab se dynamic hain: 8 tak saare nodes ek hi row me evenly
+            // poori width use karte hain (box jitna bada ho sakta hai utna
+            // bada), aur 8 se zyada hone par agli row(s) me wrap ho jaate hain
+            // (har row me max 8 boxes, consistent column-width/alignment ke
+            // saath). Jaise-jaise ek row me boxes ki sankhya badhti hai, box
+            // padding, connector (KM) gap, aur font-size sab automatically
+            // thoda chhote hote jaate hain taaki 8 boxes tak bhi sab kuch
+            // page-width ke andar hi clean fit ho, overflow na ho.
+            const MAX_COLS_PER_ROW = 8;
+            const cols = Math.max(1, Math.min(MAX_COLS_PER_ROW, nodes.length));
             const canvasW = 1300;
             const numRows = Math.max(1, Math.ceil(nodes.length / cols));
             const boxH = 88, rowGapY = 92;
             const marginX = 20, marginY = 40, bottomLabelSpace = 50;
-            const gapX = 40;
             const availW = canvasW - 2 * marginX;
+
+            // Reference "comfortable" box width (what a 3-per-row layout gets).
+            // sizeScale never goes above 1 - fewer nodes just get more
+            // breathing room inside a wider box, not an oversized font.
+            const refBoxW = 165;
+            const gapXFull = 40, gapXMin = 18;
+            let gapX = cols > 3 ? Math.max(gapXMin, gapXFull - (cols - 3) * 3.2) : gapXFull;
             const boxW = (availW - (cols - 1) * gapX) / cols;
+            const sizeScale = Math.max(0.62, Math.min(1, boxW / refBoxW));
+            const fs = (px) => Math.max(7, Math.round(px * sizeScale * 10) / 10);
+            const wrapMargin = Math.max(8, Math.round(16 * sizeScale));
+
             const canvasH = marginY + numRows * boxH + (numRows - 1) * rowGapY + bottomLabelSpace + 10;
 
             const RES = 2;
@@ -30498,9 +30584,9 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                     const midX = prevRight + (x - prevRight) / 2;
                     ctx.textAlign = "center";
                     ctx.fillStyle = "#1e40af";
-                    ctx.font = "bold 13px Arial";
+                    ctx.font = "bold " + fs(13) + "px Arial";
                     ctx.fillText(String(node.distance), Math.round(midX), Math.round(midY - 10));
-                    ctx.font = "600 11px Arial";
+                    ctx.font = "600 " + fs(11) + "px Arial";
                     ctx.fillStyle = "#64748b";
                     ctx.fillText("KM", Math.round(midX), Math.round(midY + 20));
                 } else if (i > 0) {
@@ -30527,7 +30613,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
 
                     ctx.textAlign = "center";
                     ctx.fillStyle = "#1e40af";
-                    ctx.font = "bold 11px Arial";
+                    ctx.font = "bold " + fs(11) + "px Arial";
                     ctx.fillText(node.distance + " KM", (prevRight + x - 14) / 2, gapMidY - 6);
                 }
 
@@ -30550,15 +30636,15 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
 
                 if (proposedNode) {
                     ctx.fillStyle = "#ea580c";
-                    ctx.font = "bold 9px Arial";
+                    ctx.font = "bold " + fs(9) + "px Arial";
                     ctx.textAlign = "center";
                     ctx.fillText("PROPOSED", x + boxW / 2, y - 6);
                 }
 
                 ctx.fillStyle = "#111";
-                ctx.font = "600 12px Arial";
+                ctx.font = "600 " + fs(12) + "px Arial";
                 ctx.textAlign = "center";
-                vrWrapText(ctx, node.name, x + boxW / 2, y + boxH / 2 - 8, boxW - 16, 14);
+                vrWrapText(ctx, node.name, x + boxW / 2, y + boxH / 2 - 8, boxW - wrapMargin, Math.max(10, fs(14)));
 
                 ctx.beginPath();
                 ctx.strokeStyle = "#e5e7eb";
@@ -30567,18 +30653,24 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                 ctx.lineTo(x + boxW - 12, y + boxH - 24);
                 ctx.stroke();
 
-                ctx.font = "600 11px Arial";
+                // UPDATE 198 (2026-12-16, USER REQUEST): pehla box (source/
+                // substation, i===0) hamesha "0 KVA" dikhata tha jo galat/
+                // confusing lagta tha kyunki wo khud ek load point nahi hai -
+                // ab uski jagah hamesha "SOURCE POINT" likha jaata hai, chahe
+                // uska kva kuch bhi ho. Baaki saare (load) points pehle jaisे
+                // hi apna "X KVA" dikhate hain.
+                ctx.font = "600 " + fs(11) + "px Arial";
                 ctx.fillStyle = nodeColor;
-                ctx.fillText(node.kva + " KVA", x + boxW / 2, y + boxH - 8);
+                ctx.fillText(i === 0 ? "SOURCE POINT" : (node.kva + " KVA"), x + boxW / 2, y + boxH - 8);
 
-                ctx.font = "bold 12px Arial";
+                ctx.font = "bold " + fs(12) + "px Arial";
                 ctx.fillStyle = nodeColor;
                 ctx.fillText("(" + node.label + ")", x + boxW / 2, y + boxH + 20);
 
                 if (proposedNode && node.proposedNote) {
-                    ctx.font = "9px Arial";
+                    ctx.font = fs(9) + "px Arial";
                     ctx.fillStyle = "#9a3412";
-                    vrWrapText(ctx, '"' + node.proposedNote + '"', x + boxW / 2, y + boxH + 36, boxW - 10, 11);
+                    vrWrapText(ctx, '"' + node.proposedNote + '"', x + boxW / 2, y + boxH + 36, boxW - wrapMargin, Math.max(9, fs(11)));
                 }
             });
             ctx.textAlign = "left";
@@ -30635,10 +30727,17 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             ctx.lineTo(nodes.length > 1 ? lastTickX : lineStartX + 20, lineY);
             ctx.stroke();
 
+            // UPDATE 194 (2026-12-16, USER REQUEST): "9 KM"/"13.5 KM" jaisa label
+            // samajhne me confusion hota tha ki yeh segment length hai ya source
+            // se cumulative distance - ab dono clear dikhte hain: "+9 KM" (pichle
+            // point se is point tak ki segment length) aur niche chhote grey text
+            // me "(22.5 KM from source)" (shuru se total cumulative distance).
+            let vrFlatCumulativeKm = 0;
             for (let i = 1; i < nodes.length; i++) {
                 const node = nodes[i];
                 const tickX = lineStartX + gapAfterSub + (i - 1) * tickGap;
                 const proposed = !!node.isProposed;
+                vrFlatCumulativeKm += Number(node.distance) || 0;
                 ctx.strokeStyle = proposed ? "#ea580c" : "#1e40af";
                 ctx.lineWidth = proposed ? 2.6 : 2;
                 ctx.beginPath();
@@ -30649,12 +30748,21 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                 ctx.textAlign = "center";
                 ctx.fillStyle = proposed ? "#ea580c" : "#1e40af";
                 ctx.font = "bold 13px Arial";
-                ctx.fillText(node.label, Math.round(tickX), Math.round(lineY - 42));
-                ctx.font = "600 11px Arial";
+                ctx.fillText(node.label, Math.round(tickX), Math.round(lineY - 46));
+                // UPDATE 197 (2026-12-16, USER REQUEST): "+9 KM" wala distance
+                // text pehle 11px tha jo full-width stretch ke baad bahut bada/
+                // bold dikh raha tha - ab 9px kar diya taaki zyada balanced dikhe.
+                ctx.font = "600 8px Arial";
                 ctx.fillStyle = "#555";
-                ctx.fillText(node.distance + " KM", Math.round(tickX), Math.round(lineY - 20));
+                ctx.fillText("+" + node.distance + " KM", Math.round(tickX), Math.round(lineY - 30));
+                ctx.font = "500 9px Arial";
+                ctx.fillStyle = "#94a3b8";
+                const vrFlatCumLabel = "(" + (Math.round(vrFlatCumulativeKm * 10) / 10) + " KM from source)";
+                ctx.fillText(vrFlatCumLabel, Math.round(tickX), Math.round(lineY - 16));
 
-                ctx.font = "600 11px Arial";
+                // UPDATE 197 (2026-12-16, USER REQUEST): "KVA" load text bhi
+                // isi wajah se bada dikh raha tha - 11px se 9px kar diya.
+                ctx.font = "600 8px Arial";
                 ctx.fillStyle = proposed ? "#ea580c" : "#1e40af";
                 ctx.fillText(node.kva + " KVA", Math.round(tickX), Math.round(lineY + 26));
 
@@ -30684,13 +30792,23 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
         }
 
         function vrComputeCalc() {
-            const { lineStatus, lineType, conductorType, dfType, nodes } = vrCalcState;
+            const { lineStatus, lineType, conductorType, dfType, nodes, connectionType } = vrCalcState;
             const conductorOptions = vrConductorOptionsByLine[lineType] || vrConductorOptionsByLine["33kv"];
             const conductorObj = conductorOptions.find((c) => c.key === conductorType) || conductorOptions[0];
             const cc = conductorObj.cc;
-            const isHT = lineType === "11kv" || lineType === "33kv";
-            const df = isHT ? 1.0 : (vrDfValues[dfType] || 1.5);
-            const dfNote = isHT ? "HT Connection — DF fixed at 1.0" : (dfType === "urban" ? "Urban area — DF = 1.5" : "Rural area — DF = 2.0");
+            // UPDATE 193 (2026-12-12, USER REQUEST): 33kV hamesha HT, LT hamesha
+            // LT; 11kV ke liye user ne "Connection Type" (HT/LT) jo chuna hai
+            // wahi use hota hai. Jab tak 11kV par Connection Type na chuna ho
+            // (connTypePending), DF=0 rakhte hain taaki VR% safe (0) dikhe aur
+            // note user ko pehle Connection Type chunne ko bole - isi state me
+            // UI bhi "aage" (point add karna) block kar deti hai.
+            const connType = lineType === "33kv" ? "HT" : (lineType === "lt" ? "LT" : connectionType);
+            const connTypePending = lineType === "11kv" && !connType;
+            const isHT = connType === "HT";
+            const df = connTypePending ? 0 : (isHT ? 1.0 : (vrDfValues[dfType] || 1.5));
+            const dfNote = connTypePending
+                ? "Select Connection Type (HT/LT)"
+                : (isHT ? "HT Connection — DF fixed at 1.0" : (dfType === "urban" ? "Urban area — DF = 1.5" : "Rural area — DF = 2.0"));
 
             const sectionRows = [];
             let totalKvaKm = 0;
@@ -30705,7 +30823,14 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                     no: i + 1,
                     label: nodes[i].label + "-" + nodes[i + 1].label,
                     length: length,
-                    kva: downstreamKva,
+                    // UPDATE 199 (2026-12-18, USER REQUEST): downstreamKva kai
+                    // nodes ke kva ka jod hota hai (jaise 72.22+91.11), jisse
+                    // JS floating-point ki wajah se "163.32999999999998" jaisa
+                    // garbage decimal table/Excel me dikh jaata tha. kvakm/vr
+                    // calculation isi raw (un-rounded) downstreamKva se upar
+                    // ho chuka hai, ab sirf DISPLAY ke liye 2-decimal round
+                    // kiya ja raha hai (jaise df/kvakm/vr pehle se hote hain).
+                    kva: downstreamKva.toFixed(2),
                     df: df.toFixed(1),
                     cc: cc,
                     kvakm: kvakm.toFixed(0),
@@ -30719,9 +30844,10 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             const totalRowLabel = nodes.length > 0 ? ("TOTAL (" + nodes[0].label + "-" + nodes[nodes.length - 1].label + ")") : "TOTAL";
             const sectionCombosCaption = sectionRows.map((r) => "(" + r.label + ")").join("") +
                 (nodes.length > 2 ? "(" + nodes[0].label + "-" + nodes[nodes.length - 1].label + ")" : "");
-            const reportTitleLine1 = lineStatus + " " + (vrLineTypeLabels[lineType] || "33 kV") + " FEEDER";
+            const connLabel = (lineType === "11kv" && connType) ? (" (" + connType + " CONNECTION)") : "";
+            const reportTitleLine1 = lineStatus + " " + (vrLineTypeLabels[lineType] || "33 kV") + connLabel + " FEEDER";
 
-            return { conductorOptions, conductorObj, cc, isHT, df, dfNote, sectionRows, totalKvaKm, totalVr, limit, exceedsLimit, totalRowLabel, sectionCombosCaption, reportTitleLine1 };
+            return { conductorOptions, conductorObj, cc, isHT, df, dfNote, connType, connTypePending, sectionRows, totalKvaKm, totalVr, limit, exceedsLimit, totalRowLabel, sectionCombosCaption, reportTitleLine1 };
         }
 
         function vrRenderNodeList() {
@@ -30729,6 +30855,9 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             if (!container) return;
             const nodes = vrCalcState.nodes;
             const isProposedStatus = vrCalcState.lineStatus === "PROPOSED";
+            // UPDATE 193: 11kV par jab tak Connection Type (HT/LT) na chuna ho,
+            // tab tak point-add form bhi chhupa dete hain.
+            const vrConnectionPending = vrCalcState.lineType === "11kv" && !vrCalcState.connectionType;
 
             // Saved map "Load" karne ke baad manual point-add flow (heading +
             // "+ Add to List" form + node-list) chhupa dete hain - sirf neeche
@@ -30736,7 +30865,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             // waqt ya "Edit" se khole gaye map me yeh sab pehle jaisa dikhta hai.
             const manualHeading = document.getElementById("vr-manual-points-heading");
             const draftForm = document.getElementById("vr-draft-form");
-            const showManualFlow = !vrCalcState.proposedInsertOnly;
+            const showManualFlow = !vrCalcState.proposedInsertOnly && !vrConnectionPending;
             if (manualHeading) manualHeading.style.display = showManualFlow ? "" : "none";
             if (draftForm) draftForm.style.display = showManualFlow ? "" : "none";
             container.style.display = showManualFlow ? "" : "none";
@@ -30843,6 +30972,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                 dcName: activeDC || "",
                 name,
                 lineType: vrCalcState.lineType,
+                connectionType: vrCalcState.connectionType, // UPDATE 193
                 conductorType: vrCalcState.conductorType,
                 dfType: vrCalcState.dfType,
                 headerDescription: vrCalcState.headerDescription,
@@ -30865,6 +30995,10 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             vrEditingMapId = null;
             vrCalcState.proposedInsertOnly = true;
             vrCalcState.lineType = map.lineType || vrCalcState.lineType;
+            // UPDATE 193: purane saved maps me connectionType field nahi hai -
+            // unke liye 11kV ko purane behaviour (HT) maan lete hain, taaki
+            // purana map khulte hi gate na ho jaaye.
+            vrCalcState.connectionType = map.connectionType || (vrCalcState.lineType === "11kv" ? "HT" : null);
             vrCalcState.conductorType = map.conductorType || vrCalcState.conductorType;
             vrCalcState.dfType = map.dfType || vrCalcState.dfType;
             vrCalcState.headerDescription = map.headerDescription || vrCalcState.headerDescription;
@@ -30902,6 +31036,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             vrEditingMapId = id;
             vrCalcState.proposedInsertOnly = false;
             vrCalcState.lineType = map.lineType || vrCalcState.lineType;
+            vrCalcState.connectionType = map.connectionType || (vrCalcState.lineType === "11kv" ? "HT" : null); // UPDATE 193
             vrCalcState.conductorType = map.conductorType || vrCalcState.conductorType;
             vrCalcState.dfType = map.dfType || vrCalcState.dfType;
             vrCalcState.headerDescription = map.headerDescription || vrCalcState.headerDescription;
@@ -30930,6 +31065,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             maps[idx] = {
                 ...maps[idx],
                 lineType: vrCalcState.lineType,
+                connectionType: vrCalcState.connectionType, // UPDATE 193
                 conductorType: vrCalcState.conductorType,
                 dfType: vrCalcState.dfType,
                 headerDescription: vrCalcState.headerDescription,
@@ -30981,6 +31117,146 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
         }
 
         // =====================================================================
+        // DOWNLOAD HISTORY (auto-save every downloaded calculation) - USER REQUEST
+        // (2026-12-12): jab bhi VR Calculation ka PDF ya Excel download kiya jaaye
+        // (status New/Existing/Proposed, koi bhi line type), poora calculation
+        // (points/distances/load/conductor/DF/status) is device ke localStorage me
+        // apne aap ek nayi entry ke roop me save ho jaata hai - koi manual "Save"
+        // button dabane ki zaroorat nahi. Har download = ek nayi entry (kuch bhi
+        // chupke se overwrite nahi hota); DC-wise alag list rehti hai, aur per-DC
+        // sirf aakhri 60 entries rakhi jaati hain (sabse purani apne aap hat jaati
+        // hai), taaki browser storage bhar na jaaye. "Saved Feeder Maps" (upar)
+        // se yeh alag hai - wahan sirf EXISTING feeder ka ek clean master map
+        // jaan-boojh kar save hota hai; yahan HAR download (New/Existing/Proposed
+        // teeno) ka poora record/history ban-ta hai, taaki future me kisi bhi
+        // purani downloaded calculation ko khol kar sirf sudhaar kiya ja sake.
+        // =====================================================================
+        const vrDownloadHistoryStorageKey = "vr_download_history_v1";
+        const VR_DOWNLOAD_HISTORY_MAX_PER_DC = 60;
+
+        function vrGetAllDownloadHistory() {
+            try {
+                return JSON.parse(localStorage.getItem(vrDownloadHistoryStorageKey) || "[]") || [];
+            } catch (_) {
+                return [];
+            }
+        }
+
+        function vrSaveAllDownloadHistory(list) {
+            try {
+                localStorage.setItem(vrDownloadHistoryStorageKey, JSON.stringify(list));
+            } catch (_) {}
+        }
+
+        function vrGetDownloadHistoryForDc() {
+            const dcKey = normalizeLookupValue(activeDC || "");
+            return vrGetAllDownloadHistory()
+                .filter((h) => normalizeLookupValue(h.dcName || "") === dcKey)
+                .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+        }
+
+        // vrDownloadPDF aur vrDownloadExcel dono se call hota hai, download ke
+        // saath hi (print/Excel-blob ko block/delay nahi karta - koi error aaye
+        // to bhi silently ignore, download par koi asar nahi).
+        function vrAutoSaveDownloadedCalc_(format) {
+            if (!vrCalcState || !vrCalcState.nodes || !vrCalcState.nodes.length) return;
+            try {
+                const calc = vrComputeCalc();
+                const entry = {
+                    id: `vrhist_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+                    dcName: activeDC || "",
+                    lineStatus: vrCalcState.lineStatus,
+                    lineType: vrCalcState.lineType,
+                    connectionType: vrCalcState.connectionType, // UPDATE 193
+                    conductorType: vrCalcState.conductorType,
+                    dfType: vrCalcState.dfType,
+                    headerDescription: vrCalcState.headerDescription || "",
+                    nodes: JSON.parse(JSON.stringify(vrCalcState.nodes)),
+                    totalVr: calc.totalVr,
+                    format: format || "PDF",
+                    savedAt: Date.now()
+                };
+                const all = vrGetAllDownloadHistory();
+                all.push(entry);
+                const dcKey = normalizeLookupValue(activeDC || "");
+                const sameDc = all
+                    .filter((h) => normalizeLookupValue(h.dcName || "") === dcKey)
+                    .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+                const keepIds = new Set(sameDc.slice(0, VR_DOWNLOAD_HISTORY_MAX_PER_DC).map((h) => h.id));
+                const trimmed = all.filter((h) => normalizeLookupValue(h.dcName || "") !== dcKey || keepIds.has(h.id));
+                vrSaveAllDownloadHistory(trimmed);
+            } catch (_) {}
+        }
+
+        function vrOpenDownloadHistoryEntry(id) {
+            const entry = vrGetDownloadHistoryForDc().find((h) => h.id === id);
+            if (!entry) { showToast("Entry not found", false); return; }
+            vrEditingMapId = null;
+            vrCalcState.proposedInsertOnly = false;
+            vrCalcState.lineStatus = entry.lineStatus || "EXISTING";
+            vrCalcState.lineType = entry.lineType || vrCalcState.lineType;
+            vrCalcState.connectionType = entry.connectionType || (vrCalcState.lineType === "11kv" ? "HT" : null); // UPDATE 193
+            vrCalcState.conductorType = entry.conductorType || vrCalcState.conductorType;
+            vrCalcState.dfType = entry.dfType || vrCalcState.dfType;
+            vrCalcState.headerDescription = entry.headerDescription || "";
+            vrCalcState.nodes = JSON.parse(JSON.stringify(entry.nodes || []));
+            const statusSel = document.getElementById("vr-line-status");
+            if (statusSel) statusSel.value = vrCalcState.lineStatus;
+            const typeSel = document.getElementById("vr-line-type");
+            if (typeSel) typeSel.value = vrCalcState.lineType;
+            const headerEl = document.getElementById("vr-header-desc");
+            if (headerEl) headerEl.value = vrCalcState.headerDescription;
+            vrToggleDownloadHistoryModal(false);
+            vrRenderNodeList();
+            vrRenderCalc();
+            showToast("Opened - edit points and download again", true);
+        }
+
+        function vrDeleteDownloadHistoryEntry(id) {
+            const all = vrGetAllDownloadHistory();
+            vrSaveAllDownloadHistory(all.filter((h) => h.id !== id));
+            vrRenderDownloadHistoryList();
+        }
+
+        function vrRenderDownloadHistoryList() {
+            const container = document.getElementById("vr-download-history-list");
+            if (!container) return;
+            const list = vrGetDownloadHistoryForDc();
+            if (!list.length) {
+                container.innerHTML = '<div style="text-align:center; padding:14px; color:#888; font-size:12px;">No downloaded calculation saved yet for this DC.</div>';
+                return;
+            }
+            const statusColor_ = (s) => (s === "PROPOSED" ? "#b45309" : (s === "NEW" ? "#2563eb" : "#15803d"));
+            container.innerHTML = list.map((h) => {
+                const dt = new Date(h.savedAt || 0);
+                const dateStr = isNaN(dt.getTime()) ? "" : `${dt.toLocaleDateString("en-IN")} ${dt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`;
+                return `
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; border:1.5px solid #e2e8f0; border-radius:12px; margin-bottom:8px; background:#fff;">
+                    <div style="text-align:left;">
+                        <div style="font-weight:900; font-size:0.78rem; color:${statusColor_(h.lineStatus)};">${escapeHtml(h.lineStatus || "")} · ${escapeHtml(vrLineTypeLabels[h.lineType] || h.lineType || "")}${h.headerDescription ? " - " + escapeHtml(h.headerDescription) : ""}</div>
+                        <div style="font-size:0.65rem; color:#64748b; margin-top:2px;">${(h.nodes || []).length} points · VR ${Number(h.totalVr || 0).toFixed(2)}% · ${escapeHtml(dateStr)}</div>
+                    </div>
+                    <div style="display:flex; gap:6px;">
+                        <button class="btn vr-btn-primary" style="padding:6px 12px; font-size:0.7rem;" onclick="vrOpenDownloadHistoryEntry('${h.id}')">Open to Edit</button>
+                        <button class="btn" style="padding:6px 10px; font-size:0.7rem; background:#fee2e2; color:#b91c1c;" onclick="vrDeleteDownloadHistoryEntry('${h.id}')">✕</button>
+                    </div>
+                </div>`;
+            }).join("");
+        }
+
+        function vrToggleDownloadHistoryModal(show) {
+            const modal = document.getElementById("vr-download-history-modal");
+            if (!modal) return;
+            modal.style.display = show ? "flex" : "none";
+            if (show) vrRenderDownloadHistoryList();
+        }
+
+        function openVrDownloadHistoryMenu() {
+            closeHeaderMenu();
+            vrToggleDownloadHistoryModal(true);
+        }
+
+                // =====================================================================
         // INSERT PROPOSED POINT BETWEEN TWO EXISTING POINTS - user do existing
         // points chunta hai (jaise Point 45 -> Point 46), naya proposed point ka
         // naam/load/pehle-point-se-distance deta hai. App automatic us segment
@@ -30993,7 +31269,9 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             const pairSelect = document.getElementById("vr-insert-pair-select");
             if (!wrap || !pairSelect) return;
             const nodes = vrCalcState.nodes;
-            if (!vrCalcState.proposedInsertOnly || nodes.length < 2) {
+            // UPDATE 193: 11kV par Connection Type chune bina yeh form bhi nahi dikhega.
+            const vrConnectionPending = vrCalcState.lineType === "11kv" && !vrCalcState.connectionType;
+            if (!vrCalcState.proposedInsertOnly || nodes.length < 2 || vrConnectionPending) {
                 wrap.style.display = "none";
                 return;
             }
@@ -31086,10 +31364,14 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
 
         function vrRenderSealPrintRows() {
             const seals = vrCalcState.seals;
+            // UPDATE 194 (2026-12-16, USER REQUEST): line-height thoda badhaya aur
+            // "M.P.P.K.V.V. CO. LTD." line ke upar chhota gap diya, taaki teeno
+            // lines zyada polished/balanced dikhe (pehle sab lines bilkul chipki
+            // hui thi).
             const rowsHtml = seals.map((seal) => `
-                <div style="text-align:center; font-size:10px; line-height:1.5; flex:0 0 140px; width:140px;">
+                <div style="text-align:center; font-size:10px; line-height:1.7; flex:0 0 140px; width:140px;">
                     <div style="font-weight:700;">${escapeHtml(seal.designation || "")}</div>
-                    <div>M.P.P.K.V.V. CO. LTD.</div>
+                    <div style="margin-top:2px;">M.P.P.K.V.V. CO. LTD.</div>
                     <div>${escapeHtml(seal.location || "")}</div>
                 </div>`).join("");
             const print1 = document.getElementById("vr-seal-print-1");
@@ -31105,6 +31387,25 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             const conductorSelect = document.getElementById("vr-conductor-type");
             if (conductorSelect) {
                 conductorSelect.innerHTML = calc.conductorOptions.map((opt) => `<option value="${opt.key}" ${opt.key === conductorType ? "selected" : ""}>${escapeHtml(opt.label)} (CC ${opt.cc})</option>`).join("");
+            }
+
+            // UPDATE 193 (2026-12-12, USER REQUEST): Connection Type (HT/LT)
+            // dropdown sirf 11kV par dikhana, DF Urban/Rural dropdown sirf tab
+            // dikhana jab wo selectable ho (LT line, ya 11kV+LT), aur jab tak
+            // 11kV par Connection Type na chuna ho tab tak chetavani dikhana.
+            const connTypeWrap = document.getElementById("vr-connection-type-wrap");
+            const connTypeSel = document.getElementById("vr-connection-type");
+            if (connTypeWrap) connTypeWrap.style.display = (lineType === "11kv") ? "" : "none";
+            if (connTypeSel) connTypeSel.value = vrCalcState.connectionType || "";
+
+            const gateEl = document.getElementById("vr-connection-type-gate");
+            if (gateEl) gateEl.style.display = calc.connTypePending ? "flex" : "none";
+
+            const dfTypeSel = document.getElementById("vr-df-type");
+            const dfSelectable = !calc.connTypePending && !calc.isHT;
+            if (dfTypeSel) {
+                dfTypeSel.style.display = dfSelectable ? "" : "none";
+                dfTypeSel.value = vrCalcState.dfType || "urban";
             }
 
             const title1 = document.getElementById("vr-report-title-1");
@@ -31194,6 +31495,21 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
             vrCalcState.lineType = value;
             const opts = vrConductorOptionsByLine[value] || vrConductorOptionsByLine["33kv"];
             vrCalcState.conductorType = opts[0].key;
+            // UPDATE 193 (2026-12-12, USER REQUEST): 33kV = hamesha HT, LT =
+            // hamesha LT (koi selection nahi). 11kV par har baar dubara
+            // Connection Type (HT/LT) poochte hain (null set karke) - 11kV par
+            // dono tarah ke connection ho sakte hain, isliye pehle se koi
+            // default nahi rakhte.
+            vrCalcState.connectionType = (value === "11kv") ? null : (value === "33kv" ? "HT" : "LT");
+            vrRenderNodeList();
+            vrRenderInsertProposedForm();
+            vrRenderCalc();
+        }
+
+        function vrSetConnectionType(value) {
+            vrCalcState.connectionType = value || null;
+            vrRenderNodeList();
+            vrRenderInsertProposedForm();
             vrRenderCalc();
         }
 
@@ -31356,7 +31672,15 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
         }
 
         function vrDownloadPDF() {
+            // UPDATE 193: safety net - agar kisi tarah connTypePending state me
+            // (11kV, Connection Type na chuna) download trigger ho jaaye, usko
+            // yahin rok dete hain.
+            if (vrCalcState.lineType === "11kv" && !vrCalcState.connectionType) {
+                showToast("Please select Connection Type (HT/LT) first", false);
+                return;
+            }
             logVrDownload();
+            vrAutoSaveDownloadedCalc_("PDF");
             window.print();
         }
 
@@ -31527,6 +31851,10 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
         }
 
         function vrDownloadExcel() {
+            if (vrCalcState.lineType === "11kv" && !vrCalcState.connectionType) {
+                showToast("Please select Connection Type (HT/LT) first", false);
+                return;
+            }
             try {
                 const calc = vrComputeCalc();
                 const { headerDescription, lineStatus, lineType, nodes } = vrCalcState;
@@ -31535,7 +31863,8 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                     return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
                 };
                 const rows = [];
-                rows.push(["VOLTAGE REGULATION CALCULATION - " + lineStatus + " " + (vrLineTypeLabels[lineType] || "") + " LINE"]);
+                const connLabelExcel = (lineType === "11kv" && calc.connType) ? (" (" + calc.connType + " CONNECTION)") : "";
+                rows.push(["VOLTAGE REGULATION CALCULATION - " + lineStatus + " " + (vrLineTypeLabels[lineType] || "") + connLabelExcel + " LINE"]);
                 rows.push([headerDescription || ""]);
                 rows.push([]);
                 rows.push(["S.No", "Section", "Length in Km", "KVA", "DF", "Conductor Constant", "KVA x Km", "VR (%)"]);
@@ -31545,6 +31874,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                 rows.push(["", calc.totalRowLabel, "", "", "", "", calc.totalKvaKm.toFixed(0), calc.totalVr.toFixed(2)]);
                 rows.push([]);
                 rows.push(["Conductor", calc.conductorObj.label]);
+                if (lineType === "11kv") rows.push(["Connection Type", calc.connType || ""]);
                 rows.push(["Diversity Factor (DF)", calc.df.toFixed(1)]);
                 rows.push(["% VR", calc.totalVr.toFixed(2) + "%"]);
 
@@ -31555,6 +31885,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                 document.body.appendChild(link);
                 link.click();
                 document.body.removeChild(link);
+                vrAutoSaveDownloadedCalc_("EXCEL");
                 showToast("Excel downloaded", true);
                 vrSetDownloadStatus("Excel downloaded", true);
             } catch (err) {
@@ -33184,7 +33515,7 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                 return `<div style="border-top:1px solid #e2e8f0; margin-top:9px; padding-top:9px; ${isNew ? "background:#eff6ff; border-radius:10px; padding:9px; margin-top:7px;" : ""}">
                     <div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;"><div style="font-size:0.78rem; font-weight:950; color:#0f172a; word-break:break-word;">${isNew ? "🔴 " : ""}${escapeHtml(n.title)}</div><span style="flex:0 0 auto; font-size:0.56rem; font-weight:900; color:#1d4ed8; background:#dbeafe; border-radius:6px; padding:2px 6px;">${escapeHtml(tag)}</span></div>
                     <div style="font-size:0.74rem; font-weight:700; color:#334155; margin-top:3px; line-height:1.45; white-space:pre-wrap; word-break:break-word;">${escapeHtml(n.body)}</div>
-                    <div style="font-size:0.6rem; font-weight:800; color:#94a3b8; margin-top:3px;">${escapeHtml(n.created || "")}</div></div>`;
+                    <div style="font-size:0.6rem; font-weight:800; color:#94a3b8; margin-top:3px;">${escapeHtml(n.created || "")}</div>${s.adminOpen ? `<div style="text-align:right; margin-top:5px;"><button type="button" ${s.busy ? "disabled" : ""} onclick="notifyAdminDelete_('${escapeHtml(String(n.id))}')" style="border:1.5px solid #fca5a5; background:#fef2f2; color:#991b1b; border-radius:9px; padding:4px 10px; font-size:0.62rem; font-weight:900;">🗑 Remove</button></div>` : ""}</div>`;
             }).join("");
             h += `</div>`;
 
@@ -33283,6 +33614,29 @@ const MASTER_SECURE_API_URL = "https://script.google.com/macros/s/AKfycbzaimPwzU
                 notifyCheckNew_(true).then(() => { const mx = (s.notices || []).reduce((m, n) => Math.max(m, Number(n.id) || 0), 0); if (mx) notifySetLs_({ seenId: mx }); if (document.getElementById("notify-body")) renderNotify_(); }).catch(() => {});
             } catch (e) {
                 s.adminMsg = notifyErrText_(e); s.adminOk = false;
+            }
+            s.busy = false;
+            renderNotify_();
+        }
+        async function notifyAdminDelete_(id) {
+            const s = notifyState_;
+            if (s.busy) return;
+            notifyAdminSync_();
+            const pw = (document.getElementById("notify-admin-pw") || {}).value || "";
+            if (!pw) { s.adminMsg = "Enter the admin password in the Admin box below, then tap Remove."; s.adminOk = false; showToast("Enter the admin password in the Admin box first", false); renderNotify_(); return; }
+            const n = (s.notices || []).find((x) => String(x.id) === String(id));
+            if (!window.confirm("Remove this notice for everybody?\n\n" + (n ? n.title : "") + "\n\n(An alert already delivered to phones cannot be taken back; the notice will disappear from the Notices list and popup.)")) return;
+            s.busy = true; s.adminMsg = ""; renderNotify_();
+            try {
+                await notifyPost_({ action: "deleteNotice", password: pw, id: String(id) }, 30000);
+                s.adminMsg = "Notice removed."; s.adminOk = true;
+                showToast("Notice removed", true);
+                s.notices = (s.notices || []).filter((x) => String(x.id) !== String(id));
+                notifyLastCheck_ = 0;
+                notifyCheckNew_(true).then(() => { if (document.getElementById("notify-body")) renderNotify_(); }).catch(() => {});
+            } catch (e) {
+                s.adminMsg = notifyErrText_(e); s.adminOk = false;
+                showToast(s.adminMsg, false);
             }
             s.busy = false;
             renderNotify_();
